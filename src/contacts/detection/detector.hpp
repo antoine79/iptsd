@@ -142,6 +142,7 @@ public:
 			m_img_neutral = (heatmap - m_neutral).max(casts::to<T>(0));
 		}
 
+		this->subtract_row_medians();
 		this->remove_single_row_spikes();
 
 		// Blur the heatmap slightly
@@ -248,6 +249,29 @@ public:
 	}
 
 private:
+	/*!
+	 * Subtracts from every row the median rise of its cells.
+	 *
+	 * A faulty sensor row can rise across its whole width, which also hides the stuck cells
+	 * of the row next to it from remove_single_row_spikes(). A fingertip only covers a few
+	 * columns, so it does not move the median of its row.
+	 */
+	void subtract_row_medians()
+	{
+		const Eigen::Index cols = m_img_neutral.cols();
+		m_scratch.resize(casts::to<usize>(cols));
+
+		for (Eigen::Index y = 0; y < m_img_neutral.rows(); y++) {
+			for (Eigen::Index x = 0; x < cols; x++)
+				m_scratch.at(casts::to<usize>(x)) = m_img_neutral(y, x);
+
+			const auto mid = m_scratch.begin() + (cols / 2);
+			std::nth_element(m_scratch.begin(), mid, m_scratch.end());
+
+			m_img_neutral.row(y) = (m_img_neutral.row(y).array() - *mid).max(casts::to<T>(0));
+		}
+	}
+
 	/*!
 	 * Removes cells that rise far above both of their neighbours in the same column.
 	 *

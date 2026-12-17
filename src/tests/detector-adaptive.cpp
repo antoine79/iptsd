@@ -173,6 +173,64 @@ bool cells_stuck_in_one_row_are_not_contacts()
 	return check(n == 0, "cells stuck at 255 in one row are not contacts");
 }
 
+// Rows 41 and 42 at the first phantom contact of 18 Dec 08:19 (replay of the ipts-record session):
+// the resting pattern iptsd had learned for each row, and what the rows read. Row 41 rose by about
+// 42 across its width while the cells of row 42 below 255 jumped to 255.
+constexpr std::array<f64, Cols> Row41Rest {
+	105, 106, 105, 102, 102, 102, 102, 102, 105, 107, 106, 104, 104, 104, 105, 102, 106, 107,
+	106, 104, 104, 104, 109, 103, 107, 107, 107, 107, 109, 107, 105, 106, 108, 108, 108, 109,
+	108, 107, 108, 107, 109, 109, 107, 108, 108, 109, 108, 109, 110, 109, 109, 109, 109, 108,
+	108, 109, 109, 110, 110, 110, 110, 108, 109, 109, 110, 109, 109, 109, 108, 109, 109, 87,
+};
+
+constexpr std::array<f64, Cols> Row41Fault {
+	145, 148, 147, 145, 147, 145, 144, 143, 145, 148, 148, 145, 145, 147, 147, 144, 149, 149,
+	148, 145, 147, 145, 148, 144, 147, 147, 147, 148, 149, 147, 148, 145, 150, 149, 150, 148,
+	148, 148, 148, 147, 150, 150, 150, 150, 150, 149, 149, 149, 151, 151, 151, 150, 150, 149,
+	149, 148, 152, 151, 152, 152, 151, 152, 149, 150, 151, 153, 150, 150, 150, 150, 151, 102,
+};
+
+constexpr std::array<f64, Cols> Row42Rest {
+	218, 247, 248, 196, 242, 244, 249, 221, 255, 222, 247, 206, 242, 211, 255, 251, 250, 255,
+	255, 252, 255, 115, 170, 192, 255, 155, 255, 255, 255, 255, 255, 255, 255, 255, 255, 247,
+	255, 255, 255, 255, 255, 96, 255, 191, 255, 255, 246, 255, 255, 135, 255, 255, 140, 195,
+	255, 255, 255, 255, 161, 255, 86, 255, 255, 255, 255, 255, 255, 134, 255, 204, 255, 1,
+};
+
+// The fault spread to two rows, each raising the other's neighbours. Row 41's 4 resting
+// patterns were already taken by earlier dips, so its rise is not learned as a new one.
+bool stuck_cells_next_to_a_raised_row_are_not_contacts()
+{
+	auto detector = make_detector();
+	Image<f64> rest = Image<f64>::Constant(Rows, Cols, Rest);
+	for (Eigen::Index x = 0; x < Cols; x++) {
+		rest(41, x) = Row41Rest.at(casts::to<usize>(x)) / 255.0;
+		rest(42, x) = Row42Rest.at(casts::to<usize>(x)) / 255.0;
+	}
+
+	for (int i = 0; i < 100; i++)
+		count(detector, rest);
+
+	for (const f64 dip : {20.0, 40.0, 60.0}) {
+		Image<f64> low = rest;
+		low.row(41).array() -= dip / 255.0;
+		for (int i = 0; i < 20; i++)
+			count(detector, low);
+	}
+
+	Image<f64> fault = rest;
+	for (Eigen::Index x = 0; x < Cols; x++)
+		fault(41, x) = Row41Fault.at(casts::to<usize>(x)) / 255.0;
+	fault(42, Eigen::placeholders::all).setConstant(Max);
+
+	usize n = 0;
+	for (int i = 0; i < 100; i++)
+		n += count(detector, fault);
+
+	spdlog::info("{} contacts in 100 frames with row 41 raised and row 42 stuck", n);
+	return check(n == 0, "stuck cells next to a raised row are not contacts");
+}
+
 // A light fingertip centred between two rows: the second row reads half the first.
 bool finger_on_two_rows_is_a_contact()
 {
@@ -196,6 +254,7 @@ int main()
 		bool ok = row_31_dips_do_not_leave_a_contact();
 		ok &= finger_held_still_stays_a_contact();
 		ok &= cells_stuck_in_one_row_are_not_contacts();
+		ok &= stuck_cells_next_to_a_raised_row_are_not_contacts();
 		ok &= finger_on_two_rows_is_a_contact();
 		return ok ? EXIT_SUCCESS : EXIT_FAILURE;
 	} catch (const std::exception &e) {
