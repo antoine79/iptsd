@@ -43,6 +43,9 @@ private:
 	// The heatmap with the neutral value subtracted.
 	Image<T> m_img_neutral {};
 
+	// A copy of m_img_neutral, read while single row spikes are removed from it.
+	Image<T> m_img_spikes {};
+
 	// The blurred heatmap.
 	Image<T> m_img_blurred {};
 
@@ -108,6 +111,7 @@ public:
 		// Resize the internal buffers if neccessary.
 		if (brows != rows || bcols != cols) {
 			m_img_neutral.conservativeResize(rows, cols);
+			m_img_spikes.conservativeResize(rows, cols);
 			m_img_blurred.conservativeResize(rows, cols);
 			m_img_span.conservativeResize(rows, cols);
 			m_fitting_temp.conservativeResize(rows, cols);
@@ -137,6 +141,8 @@ public:
 			// Subtract the neutral value from the whole heatmap
 			m_img_neutral = (heatmap - m_neutral).max(casts::to<T>(0));
 		}
+
+		this->remove_single_row_spikes();
 
 		// Blur the heatmap slightly
 		convolution::run(m_img_neutral, m_kernel_blur, m_img_blurred);
@@ -242,6 +248,32 @@ public:
 	}
 
 private:
+	/*!
+	 * Removes cells that rise far above both of their neighbours in the same column.
+	 *
+	 * A fingertip is wider than the spacing of the sensor rows (about 4 mm on the Surface
+	 * Book 2), so it always raises the rows next to its peak too. A cell whose neighbours
+	 * above and below stay under a quarter of its own rise is a stuck or noisy sensor cell.
+	 * shortcut: a fault two rows thick still passes, filter columns too if one shows up.
+	 */
+	void remove_single_row_spikes()
+	{
+		const T ratio = casts::to<T>(0.25);
+		const Eigen::Index rows = m_img_neutral.rows();
+
+		m_img_spikes = m_img_neutral;
+
+		for (Eigen::Index y = 0; y < rows; y++) {
+			for (Eigen::Index x = 0; x < m_img_neutral.cols(); x++) {
+				const T up = y > 0 ? m_img_spikes(y - 1, x) : casts::to<T>(0);
+				const T down = y + 1 < rows ? m_img_spikes(y + 1, x) : casts::to<T>(0);
+
+				if (std::max(up, down) < m_img_spikes(y, x) * ratio)
+					m_img_neutral(y, x) = casts::to<T>(0);
+			}
+		}
+	}
+
 	/*!
 	 * Subtracts a learned resting pattern from every row of the heatmap.
 	 *

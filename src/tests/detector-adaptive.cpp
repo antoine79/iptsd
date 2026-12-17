@@ -138,6 +138,54 @@ bool finger_held_still_stays_a_contact()
 	return check(missed == 0, "a finger held still for 2000 frames is detected in every frame");
 }
 
+// The cells of row 42 that read 255 on 18 Dec 2026 while rows 41 and 43 read about 74 in every
+// cell (recorded with ipts-record, 01:30 to 01:56). Which cells stick changes every few minutes.
+constexpr std::array<Eigen::Index, 30> StuckCells {
+	5,  7,  16, 17, 19, 21, 22, 24, 26, 28, 29, 32, 33, 38, 40,
+	44, 46, 47, 48, 50, 51, 52, 56, 58, 60, 61, 62, 63, 65, 70,
+};
+
+usize contacts_after_rest(const Image<f64> &changed)
+{
+	auto detector = make_detector();
+	const Image<f64> rest = Image<f64>::Constant(Rows, Cols, Rest);
+
+	for (int i = 0; i < 100; i++)
+		count(detector, rest);
+
+	usize contacts = 0;
+	for (int i = 0; i < 100; i++)
+		contacts += count(detector, changed);
+
+	return contacts;
+}
+
+// Cells of one row that stick at 255 after the resting heatmap was learned: no finger raises
+// one row without the rows above and below it.
+bool cells_stuck_in_one_row_are_not_contacts()
+{
+	Image<f64> stuck = Image<f64>::Constant(Rows, Cols, Rest);
+	for (const Eigen::Index x : StuckCells)
+		stuck(42, x) = Max;
+
+	const usize n = contacts_after_rest(stuck);
+	spdlog::info("{} contacts in 100 frames with stuck cells in row 42", n);
+	return check(n == 0, "cells stuck at 255 in one row are not contacts");
+}
+
+// A light fingertip centred between two rows: the second row reads half the first.
+bool finger_on_two_rows_is_a_contact()
+{
+	Image<f64> touch = Image<f64>::Constant(Rows, Cols, Rest);
+	for (Eigen::Index x = 30; x <= 32; x++) {
+		touch(20, x) = Rest + (120.0 / 255.0);
+		touch(21, x) = Rest + (60.0 / 255.0);
+	}
+
+	const usize n = contacts_after_rest(touch);
+	return check(n == 100, "a finger covering two rows is detected in every frame");
+}
+
 } // namespace
 
 int main()
@@ -147,6 +195,8 @@ int main()
 	try {
 		bool ok = row_31_dips_do_not_leave_a_contact();
 		ok &= finger_held_still_stays_a_contact();
+		ok &= cells_stuck_in_one_row_are_not_contacts();
+		ok &= finger_on_two_rows_is_a_contact();
 		return ok ? EXIT_SUCCESS : EXIT_FAILURE;
 	} catch (const std::exception &e) {
 		spdlog::error(e.what());
