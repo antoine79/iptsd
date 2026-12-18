@@ -318,6 +318,99 @@ bool weak_finger_far_away_is_not_a_contact()
 	return check(n == 0, "a weak finger far from the last one is not a contact");
 }
 
+// Rows 30 to 32 rest at raw 0 (the end of the range, 1.0 here) in every recording since 29 Nov
+// 2026 and cannot sense a finger. A light tap of 19 Dec 00:22 (frame 22669 of the retest),
+// centred on row 29 next to them: its rise on rows 28 and 29, columns 30 to 33.
+constexpr std::array<std::array<f64, 4>, 2> TapAbovePinned {{
+	{3, 13, 10, 3},
+	{15, 98, 79, 7},
+}};
+
+bool tap_next_to_pinned_rows_is_a_contact()
+{
+	auto detector = make_detector();
+
+	Image<f64> rest = Image<f64>::Constant(Rows, Cols, Rest);
+	rest.middleRows(30, 3).setConstant(Max);
+
+	Image<f64> tap = rest;
+	for (usize y = 0; y < TapAbovePinned.size(); y++) {
+		for (usize x = 0; x < TapAbovePinned.at(y).size(); x++) {
+			tap(28 + casts::to_eigen(y), 30 + casts::to_eigen(x)) +=
+				TapAbovePinned.at(y).at(x) / 255.0;
+		}
+	}
+
+	for (int i = 0; i < 100; i++)
+		count(detector, rest);
+
+	usize n = 0;
+	for (int i = 0; i < 6; i++)
+		n += count(detector, tap);
+
+	spdlog::info("{} contacts in 6 frames of a tap next to pinned rows", n);
+	return check(n == 6, "a tap next to rows pinned at the end of the range is a contact");
+}
+
+// Raw values of row 41 in the touch test of 18 Dec 2026: at rest (frame 6500), and as it flipped
+// (frame 24306), while row 42 went to 0 and row 38, which rested at 0, came back to 180.
+constexpr std::array<f64, Cols> Row41RawRest {
+	180, 180, 180, 181, 138, 208, 152, 180, 102, 0, 185, 183, 0, 0, 182, 180, 180, 180,
+	180, 183, 133, 181, 165, 181, 180, 180, 180, 180, 180, 180, 180, 180, 180, 180, 180, 180,
+	180, 180, 180, 180, 180, 180, 180, 180, 182, 142, 157, 133, 181, 117, 175, 182, 91, 121,
+	242, 182, 182, 180, 180, 180, 180, 181, 135, 184, 171, 185, 180, 185, 79, 221, 188, 183,
+};
+
+constexpr std::array<f64, Cols> Row41RawFlip {
+	0, 0, 68, 105, 0, 254, 0, 197, 59, 7, 254, 0, 39, 0, 0, 7, 86, 85,
+	0, 197, 82, 196, 254, 169, 224, 34, 97, 254, 163, 242, 0, 185, 138, 159, 145, 112,
+	241, 254, 254, 233, 0, 174, 0, 56, 151, 199, 254, 47, 254, 226, 254, 254, 86, 0,
+	194, 185, 253, 231, 101, 117, 0, 235, 254, 42, 241, 254, 76, 254, 127, 0, 195, 202,
+};
+
+// Cells that drop to 0 while their row normally rests at 180 are stuck, not pinned: they must not
+// be rebuilt from neighbours that are themselves half stuck.
+bool rows_flipping_to_zero_are_not_contacts()
+{
+	auto detector = make_detector();
+
+	Image<f64> rest = Image<f64>::Constant(Rows, Cols, Rest);
+	rest.row(38).setConstant(Max);
+	rest(38, Cols - 1) = 1.0 - (95.0 / 255.0);
+
+	Image<f64> flip = Image<f64>::Constant(Rows, Cols, Rest);
+	flip.row(42).setConstant(Max);
+
+	for (Eigen::Index x = 0; x < Cols; x++) {
+		rest(41, x) = 1.0 - (Row41RawRest.at(casts::to<usize>(x)) / 255.0);
+		flip(41, x) = 1.0 - (Row41RawFlip.at(casts::to<usize>(x)) / 255.0);
+	}
+
+	for (int i = 0; i < 100; i++)
+		count(detector, rest);
+
+	// Rows 41 and 42 had flipped many times before: their 4 resting patterns are taken, one of
+	// them with both rows at the end of the range.
+	Image<f64> pinned = rest;
+	pinned.middleRows(41, 2).setConstant(Max);
+	for (int i = 0; i < 20; i++)
+		count(detector, pinned);
+
+	for (const f64 dip : {20.0, 40.0}) {
+		Image<f64> low = rest;
+		low.middleRows(41, 2).array() -= dip / 255.0;
+		for (int i = 0; i < 20; i++)
+			count(detector, low);
+	}
+
+	usize n = 0;
+	for (int i = 0; i < 6; i++)
+		n += count(detector, flip);
+
+	spdlog::info("{} contacts in 6 frames with rows 41 and 42 flipping to 0", n);
+	return check(n == 0, "rows flipping to the end of the range are not contacts");
+}
+
 } // namespace
 
 int main()
@@ -333,6 +426,8 @@ int main()
 		ok &= finger_fading_below_activation_stays_a_contact();
 		ok &= weak_new_finger_is_not_a_contact();
 		ok &= weak_finger_far_away_is_not_a_contact();
+		ok &= tap_next_to_pinned_rows_is_a_contact();
+		ok &= rows_flipping_to_zero_are_not_contacts();
 		return ok ? EXIT_SUCCESS : EXIT_FAILURE;
 	} catch (const std::exception &e) {
 		spdlog::error(e.what());

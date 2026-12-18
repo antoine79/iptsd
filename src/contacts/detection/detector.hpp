@@ -43,6 +43,9 @@ private:
 	// The heatmap with the neutral value subtracted.
 	Image<T> m_img_neutral {};
 
+	// Rows with no cell at either end of the range in this frame.
+	std::vector<bool> m_clean_rows {};
+
 	// A copy of m_img_neutral, read while single row spikes are removed from it.
 	Image<T> m_img_spikes {};
 
@@ -146,6 +149,7 @@ public:
 		}
 
 		this->subtract_row_medians();
+		this->rebuild_pinned_cells(heatmap);
 		this->remove_single_row_spikes();
 
 		// Blur the heatmap slightly
@@ -293,6 +297,62 @@ private:
 
 		m_maximas.erase(std::remove_if(m_maximas.begin(), m_maximas.end(), new_and_weak),
 		                m_maximas.end());
+	}
+
+	/*!
+	 * Rebuilds the cells that read the end of the range (raw 0). No finger gets there: on the
+	 * Surface Book 2 whole rows are pinned there and cannot sense a finger, and other rows flip
+	 * there and back. Each such cell gets the rise interpolated between the nearest rows above
+	 * and below that have no cell at either end of the range in this frame: a half stuck row
+	 * next to a pinned one must not be copied into it.
+	 *
+	 * @param[in] heatmap The normalized heatmap of this frame.
+	 */
+	template <int Rows, int Cols>
+	void rebuild_pinned_cells(const ImageBase<T, Rows, Cols> &heatmap)
+	{
+		const T low = casts::to<T>(0);
+		const T high = casts::to<T>(1);
+		const Eigen::Index rows = heatmap.rows();
+
+		m_clean_rows.resize(casts::to<usize>(rows));
+		for (Eigen::Index y = 0; y < rows; y++) {
+			m_clean_rows.at(casts::to<usize>(y)) =
+				(heatmap.row(y) > low).all() && (heatmap.row(y) < high).all();
+		}
+
+		const auto clean = [&](const Eigen::Index y) {
+			return m_clean_rows.at(casts::to<usize>(y));
+		};
+
+		for (Eigen::Index x = 0; x < heatmap.cols(); x++) {
+			for (Eigen::Index y = 0; y < rows; y++) {
+				if (heatmap(y, x) < high)
+					continue;
+
+				Eigen::Index a = y - 1;
+				while (a >= 0 && !clean(a))
+					a--;
+
+				Eigen::Index b = y + 1;
+				while (b < rows && !clean(b))
+					b++;
+
+				T value = low;
+
+				if (a >= 0 && b < rows) {
+					const T va = m_img_neutral(a, x);
+					const T vb = m_img_neutral(b, x);
+					value = va + (vb - va) * casts::to<T>(y - a) / casts::to<T>(b - a);
+				} else if (a >= 0) {
+					value = m_img_neutral(a, x);
+				} else if (b < rows) {
+					value = m_img_neutral(b, x);
+				}
+
+				m_img_neutral(y, x) = value;
+			}
+		}
 	}
 
 	void subtract_row_medians()
