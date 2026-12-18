@@ -43,9 +43,10 @@ bool check(const bool ok, const char *what)
 	return ok;
 }
 
-detection::Detector<f64> make_detector()
+detection::Detector<f64> make_detector(const f64 keep = 0)
 {
 	detection::Config<f64> config {};
+	config.keep_threshold = keep / 255.0;
 	config.normalize = true;
 	config.neutral_value_algorithm = detection::neutral::Algorithm::ADAPTIVE;
 	config.activation_threshold = 40.0 / 255.0;
@@ -244,6 +245,79 @@ bool finger_on_two_rows_is_a_contact()
 	return check(n == 100, "a finger covering two rows is detected in every frame");
 }
 
+// A light fingertip recorded on 18 Dec 2026 (frame 7985 of the touch test): its rise over the
+// resting value, rows 8 to 11 around column 33. Blurred, its peak reads about 47.
+constexpr std::array<std::array<f64, 5>, 4> Fingertip {{
+	{4, 13, 13, 5, 1},
+	{2, 67, 85, 11, 0},
+	{4, 36, 55, 5, 0},
+	{1, 5, 4, 0, 0},
+}};
+
+Image<f64> with_fingertip(const Eigen::Index x0, const Eigen::Index y0, const f64 scale)
+{
+	Image<f64> img = Image<f64>::Constant(Rows, Cols, Rest);
+	for (usize y = 0; y < Fingertip.size(); y++) {
+		for (usize x = 0; x < Fingertip.at(y).size(); x++) {
+			img(y0 + casts::to_eigen(y), x0 + casts::to_eigen(x)) +=
+				scale * Fingertip.at(y).at(x) / 255.0;
+		}
+	}
+	return img;
+}
+
+// Detects the light fingertip at (30, 10) for 20 frames, then shows what follows for 30 frames
+// and returns the number of contacts in those 30 frames.
+usize contacts_after_fingertip(const Image<f64> &next)
+{
+	auto detector = make_detector(24);
+	const Image<f64> rest = Image<f64>::Constant(Rows, Cols, Rest);
+
+	for (int i = 0; i < 100; i++)
+		count(detector, rest);
+
+	for (int i = 0; i < 20; i++)
+		count(detector, with_fingertip(30, 10, 1.0));
+
+	usize n = 0;
+	for (int i = 0; i < 30; i++)
+		n += count(detector, next);
+
+	return n;
+}
+
+// While dragging, the fingertip's blurred peak dips to 31-39 for about 0.2 s: it must not be
+// lifted and come back as a new touch.
+bool finger_fading_below_activation_stays_a_contact()
+{
+	const usize n = contacts_after_fingertip(with_fingertip(30, 10, 0.7));
+	spdlog::info("{} contacts in 30 frames after the fingertip faded to 70 %", n);
+	return check(n == 30, "a finger fading below the activation threshold stays a contact");
+}
+
+// Only a finger that was already there is kept: a new one needs the activation threshold.
+bool weak_new_finger_is_not_a_contact()
+{
+	auto detector = make_detector(24);
+	const Image<f64> rest = Image<f64>::Constant(Rows, Cols, Rest);
+
+	for (int i = 0; i < 100; i++)
+		count(detector, rest);
+
+	usize n = 0;
+	for (int i = 0; i < 30; i++)
+		n += count(detector, with_fingertip(30, 10, 0.7));
+
+	return check(n == 0, "a new finger below the activation threshold is not a contact");
+}
+
+// A weak peak far from where the finger was is not kept either.
+bool weak_finger_far_away_is_not_a_contact()
+{
+	const usize n = contacts_after_fingertip(with_fingertip(50, 25, 0.7));
+	return check(n == 0, "a weak finger far from the last one is not a contact");
+}
+
 } // namespace
 
 int main()
@@ -256,6 +330,9 @@ int main()
 		ok &= cells_stuck_in_one_row_are_not_contacts();
 		ok &= stuck_cells_next_to_a_raised_row_are_not_contacts();
 		ok &= finger_on_two_rows_is_a_contact();
+		ok &= finger_fading_below_activation_stays_a_contact();
+		ok &= weak_new_finger_is_not_a_contact();
+		ok &= weak_finger_far_away_is_not_a_contact();
 		return ok ? EXIT_SUCCESS : EXIT_FAILURE;
 	} catch (const std::exception &e) {
 		spdlog::error(e.what());

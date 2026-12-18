@@ -54,6 +54,12 @@ public:
 	 * Radius in pixels around each maxima to darken (excluding the maxima pixel itself).
 	 * Setting this value to zero disables local maxima surrounding pixel suppression.
 	 */
+	/*
+	 * A contact whose peak fades below the activation threshold is kept while its peak stays
+	 * above this value, next to a peak of the previous frame. Zero disables it.
+	 */
+	T keep_threshold = casts::to<T>(0);
+
 	usize peak_suppression_radius = 0;
 
 	/*

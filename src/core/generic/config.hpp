@@ -40,6 +40,7 @@ public:
 	f64 contacts_neutral_value = 0;
 	f64 contacts_activation_threshold = 40;
 	f64 contacts_deactivation_threshold = 36;
+	f64 contacts_keep_threshold = 0;
 	f64 contacts_size_thresh_min = 0.1;
 	f64 contacts_size_thresh_max = 0.5;
 	f64 contacts_position_thresh_min = 0.04;
@@ -85,6 +86,7 @@ public:
 		config.detection.normalize = true;
 		config.detection.activation_threshold = athresh / 255.0;
 		config.detection.deactivation_threshold = dthresh / 255.0;
+		config.detection.keep_threshold = this->contacts_keep_threshold / 255.0;
 
 		using contacts::detection::neutral::Algorithm;
 

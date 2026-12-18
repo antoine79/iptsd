@@ -58,6 +58,9 @@ private:
 	// The list of local maximas.
 	std::vector<Point> m_maximas {};
 
+	// The local maximas of the previous frame, next to which a fading contact is kept.
+	std::vector<Point> m_maximas_last {};
+
 	// The list of spanned clusters.
 	std::vector<Box> m_clusters {};
 
@@ -151,8 +154,14 @@ public:
 		const T athresh = m_config.activation_threshold;
 		const T dthresh = m_config.deactivation_threshold;
 
+		// Below the activation threshold, only contacts that were already there are kept
+		const T keep = m_config.keep_threshold > 0 ? std::min(m_config.keep_threshold, athresh)
+		                                           : athresh;
+
 		// Find local maximas on the original blurred heatmap (stable maxima positions)
-		maximas::find(m_img_blurred, athresh, m_maximas);
+		maximas::find(m_img_blurred, keep, m_maximas);
+		this->drop_new_weak_maximas(athresh);
+		m_maximas_last = m_maximas;
 
 		// Create a suppressed copy used only for cluster spanning
 		const Image<T> *span_src = &m_img_blurred;
@@ -173,7 +182,12 @@ public:
 		// Iterate over the maximas and start building clusters (on suppressed image if
 		// enabled)
 		for (const Point &point : m_maximas) {
-			Box cluster = cluster::span(*span_src, point, athresh, dthresh);
+			// A kept weak peak is spanned with both thresholds scaled down to the keep threshold
+			const bool weak = m_img_blurred(point.y(), point.x()) <= athresh;
+			const T a = weak ? keep : athresh;
+			const T d = weak ? keep * dthresh / athresh : dthresh;
+
+			Box cluster = cluster::span(*span_src, point, a, d);
 
 			if (cluster.isEmpty())
 				continue;
@@ -256,6 +270,31 @@ private:
 	 * of the row next to it from remove_single_row_spikes(). A fingertip only covers a few
 	 * columns, so it does not move the median of its row.
 	 */
+	/*!
+	 * Drops the maximas at or below the activation threshold that are not within two cells of a
+	 * maxima of the previous frame: a new contact has to pass the activation threshold.
+	 *
+	 * @param[in] athresh The activation threshold.
+	 */
+	void drop_new_weak_maximas(const T athresh)
+	{
+		// shortcut: fixed radius of 2 cells (8 mm on the Surface Book 2), make it an option if a
+		// screen with a finer grid needs it.
+		constexpr Eigen::Index radius = 2;
+
+		const auto new_and_weak = [&](const Point &p) {
+			if (m_img_blurred(p.y(), p.x()) > athresh)
+				return false;
+
+			return std::none_of(m_maximas_last.cbegin(), m_maximas_last.cend(), [&](const Point &q) {
+				return (p - q).cwiseAbs().maxCoeff() <= radius;
+			});
+		};
+
+		m_maximas.erase(std::remove_if(m_maximas.begin(), m_maximas.end(), new_and_weak),
+		                m_maximas.end());
+	}
+
 	void subtract_row_medians()
 	{
 		const Eigen::Index cols = m_img_neutral.cols();
