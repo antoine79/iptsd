@@ -69,7 +69,7 @@ public:
 	void find(const ImageBase<T, Rows, Cols> &heatmap, std::vector<Contact<T>> &contacts)
 	{
 		m_detector.detect(heatmap, contacts);
-		m_tracker.track(contacts, m_detector.clean_rows());
+		m_tracker.track(contacts, m_detector.clean_rows(), heatmap.cols());
 		m_stabilizer.stabilize(contacts);
 		m_validator.validate(contacts);
 	}

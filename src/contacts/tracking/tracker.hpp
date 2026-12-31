@@ -13,6 +13,7 @@
 #include <cmath>
 #include <iterator>
 #include <map>
+#include <optional>
 #include <vector>
 
 namespace iptsd::contacts::tracking {
@@ -32,8 +33,15 @@ private:
 	// For how many frames a contact lost next to a row with stuck cells is kept.
 	usize m_hold = 0;
 
-	// The contacts that are kept although they were lost, by index: for how many frames.
-	std::map<usize, usize> m_held {};
+	// A contact kept although it was lost: for how many frames, and how far from where it was
+	// lost a contact may be to continue it.
+	struct Held {
+		usize age = 0;
+		T reach = 0;
+	};
+
+	// The held contacts, by index.
+	std::map<usize, Held> m_held {};
 
 public:
 	explicit Tracker(const usize hold = 0) : m_hold {hold} {};
@@ -52,8 +60,11 @@ public:
 	 *
 	 * @param[in,out] frame The list of contacts that will be tracked.
 	 * @param[in] clean_rows Per heatmap row, whether it has no cell at either end of the range.
+	 * @param[in] cols The number of heatmap columns.
 	 */
-	void track(std::vector<Contact<T>> &frame, const std::vector<bool> &clean_rows = {})
+	void track(std::vector<Contact<T>> &frame,
+	           const std::vector<bool> &clean_rows = {},
+	           const Eigen::Index cols = 0)
 	{
 		usize counter = 0;
 
@@ -71,11 +82,12 @@ public:
 			distances::calculate(frame, m_last, m_distances);
 
 			// A held contact may only be picked up by a contact that is close to it.
-			const T reach = this->reach(clean_rows.size());
 			for (Eigen::Index y = 0; y < m_distances.rows(); y++) {
-				if (m_held.count(m_last.at(casts::to_unsigned(y)).index.value()) == 0)
+				const auto held = m_held.find(m_last.at(casts::to_unsigned(y)).index.value());
+				if (held == m_held.end())
 					continue;
 
+				const T reach = held->second.reach;
 				m_distances.row(y) =
 					(m_distances.row(y).array() > reach)
 						.select(Eigen::NumTraits<T>::infinity(), m_distances.row(y));
@@ -98,7 +110,7 @@ public:
 				m_distances.col(x) = Eigen::NumTraits<T>::infinity();
 			}
 
-			this->hold(frame, clean_rows);
+			this->hold(frame, clean_rows, cols);
 			m_last.clear();
 		}
 
@@ -113,8 +125,11 @@ private:
 	 *
 	 * @param[in,out] frame The tracked contacts of this frame.
 	 * @param[in] clean_rows Per heatmap row, whether it has no cell at either end of the range.
+	 * @param[in] cols The number of heatmap columns.
 	 */
-	void hold(std::vector<Contact<T>> &frame, const std::vector<bool> &clean_rows)
+	void hold(std::vector<Contact<T>> &frame,
+	          const std::vector<bool> &clean_rows,
+	          const Eigen::Index cols)
 	{
 		if (m_hold == 0 || clean_rows.empty())
 			return;
@@ -128,51 +143,101 @@ private:
 			}
 
 			const auto it = m_held.find(index);
-			const usize age = it == m_held.end() ? 0 : it->second;
 
-			if (age >= m_hold || (age == 0 && !next_to_stuck_row(last, clean_rows))) {
-				m_held.erase(index);
+			if (it != m_held.end()) {
+				if (it->second.age >= m_hold) {
+					m_held.erase(it);
+					continue;
+				}
+
+				it->second.age++;
+				frame.push_back(last);
 				continue;
 			}
 
+			const std::optional<T> reach = band_reach(last, clean_rows, cols);
+			if (!reach.has_value())
+				continue;
+
+			m_held[index] = Held {1, reach.value()};
 			frame.push_back(last);
-			m_held[index] = age + 1;
 		}
 	}
 
 	/*!
-	 * Whether a row with stuck cells is within two rows of the contact.
+	 * If a row with stuck cells lies under the contact or within one row of its edge, measures
+	 * the band of stuck rows there and returns how far from the contact a finger that crossed
+	 * the band can reappear: the band's height plus the contact's size plus two rows.
+	 *
+	 * The contact's size is its diameter at one standard deviation on each side, so half of it
+	 * reaches about its edge. Working rows between stuck ones belong to the band while they are
+	 * fewer than twice that size, the whole finger: it cannot be seen between them.
+	 *
+	 * @param[in] contact The contact that was lost.
+	 * @param[in] clean_rows Per heatmap row, whether it has no cell at either end of the range.
+	 * @param[in] cols The number of heatmap columns.
+	 * @return The reach, in the units of the contact's position, or nothing if no stuck row
+	 *         is next to the contact.
 	 */
-	[[nodiscard]] static bool next_to_stuck_row(const Contact<T> &contact,
-	                                            const std::vector<bool> &clean_rows)
+	[[nodiscard]] static std::optional<T> band_reach(const Contact<T> &contact,
+	                                                 const std::vector<bool> &clean_rows,
+	                                                 const Eigen::Index cols)
 	{
-		const T rows = casts::to<T>(clean_rows.size());
+		const Eigen::Index n = casts::to_eigen(clean_rows.size());
+		const T rows = casts::to<T>(n);
+		const T diagonal = std::hypot(rows, casts::to<T>(cols));
+
 		const T y = contact.normalized ? contact.mean.y() * rows : contact.mean.y();
+		const T size = contact.size.maxCoeff() * (contact.normalized ? diagonal : 1);
 
-		const Eigen::Index center = casts::to_eigen(std::floor(y));
-		const Eigen::Index first = std::max<Eigen::Index>(center - 2, 0);
-		const Eigen::Index last =
-			std::min<Eigen::Index>(center + 2, casts::to_eigen(clean_rows.size()) - 1);
+		const auto stuck = [&](const Eigen::Index r) {
+			return !clean_rows.at(casts::to_unsigned(r));
+		};
 
-		for (Eigen::Index r = first; r <= last; r++) {
-			if (!clean_rows.at(casts::to_unsigned(r)))
-				return true;
+		// Row r covers [r, r + 1).
+		const T half = (size / 2) + 1;
+		const Eigen::Index lo = std::max<Eigen::Index>(casts::to_eigen(std::floor(y - half)), 0);
+		const Eigen::Index hi =
+			std::min<Eigen::Index>(casts::to_eigen(std::floor(y + half)), n - 1);
+
+		std::optional<Eigen::Index> nearest {};
+		for (Eigen::Index r = lo; r <= hi; r++) {
+			if (!stuck(r))
+				continue;
+
+			const T d = std::abs(casts::to<T>(r) + casts::to<T>(0.5) - y);
+			if (!nearest.has_value() ||
+			    d < std::abs(casts::to<T>(nearest.value()) + casts::to<T>(0.5) - y))
+				nearest = r;
 		}
 
-		return false;
-	}
+		if (!nearest.has_value())
+			return std::nullopt;
 
-	/*!
-	 * How far a held contact may be from where it was lost to be picked up again: 10 rows.
-	 * shortcut: a fixed reach covers bands of up to about 6 stuck rows; tie it to the band's
-	 * height if wider bands show up.
-	 */
-	[[nodiscard]] static T reach(const usize rows)
-	{
-		if (rows == 0)
-			return Eigen::NumTraits<T>::infinity();
+		const T gap = 2 * size;
 
-		return casts::to<T>(10) / casts::to<T>(rows);
+		Eigen::Index first = nearest.value();
+		for (Eigen::Index r = first - 1, run = 0; r >= 0; r--) {
+			if (stuck(r)) {
+				first = r;
+				run = 0;
+			} else if (casts::to<T>(++run) >= gap) {
+				break;
+			}
+		}
+
+		Eigen::Index last = nearest.value();
+		for (Eigen::Index r = last + 1, run = 0; r < n; r++) {
+			if (stuck(r)) {
+				last = r;
+				run = 0;
+			} else if (casts::to<T>(++run) >= gap) {
+				break;
+			}
+		}
+
+		const T reach = casts::to<T>(last - first + 1) + size + 2;
+		return contact.normalized ? reach / rows : reach;
 	}
 
 	/*!
