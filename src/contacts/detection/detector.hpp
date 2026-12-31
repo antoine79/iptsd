@@ -355,6 +355,16 @@ private:
 		}
 	}
 
+public:
+	/*!
+	 * Per row of the last heatmap, whether it has no cell at either end of the range.
+	 */
+	[[nodiscard]] const std::vector<bool> &clean_rows() const
+	{
+		return m_clean_rows;
+	}
+
+private:
 	void subtract_row_medians()
 	{
 		const Eigen::Index cols = m_img_neutral.cols();

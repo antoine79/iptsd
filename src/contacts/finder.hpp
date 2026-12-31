@@ -39,6 +39,7 @@ private:
 public:
 	explicit Finder(const Config<T> &config)
 		: m_detector {config.detection},
+		  m_tracker {config.bridge_frames},
 		  m_stabilizer {config.stability},
 		  m_validator {config.validation} {};
 
@@ -68,7 +69,7 @@ public:
 	void find(const ImageBase<T, Rows, Cols> &heatmap, std::vector<Contact<T>> &contacts)
 	{
 		m_detector.detect(heatmap, contacts);
-		m_tracker.track(contacts);
+		m_tracker.track(contacts, m_detector.clean_rows());
 		m_stabilizer.stabilize(contacts);
 		m_validator.validate(contacts);
 	}

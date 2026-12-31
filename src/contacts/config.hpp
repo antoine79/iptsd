@@ -25,6 +25,10 @@ public:
 
 	// The configuration options for the stabilization phase.
 	stability::Config<T> stability {};
+
+	// For how many frames a contact lost next to a row with stuck cells is kept at its last
+	// position, so a finger crossing a band of dead rows stays one touch (0 = off).
+	usize bridge_frames = 0;
 };
 
 } // namespace iptsd::contacts

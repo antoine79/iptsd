@@ -232,6 +232,18 @@ if tools.contains('show')
 endif
 
 test(
+	'finder-bridge',
+	executable(
+		'test-finder-bridge',
+		'tests/finder-bridge.cpp',
+		cpp_args: optflags,
+		dependencies: default_deps,
+		include_directories: includes,
+		build_by_default: false,
+	),
+)
+
+test(
 	'detector-adaptive',
 	executable(
 		'test-detector-adaptive',

@@ -52,6 +52,7 @@ public:
 	f64 contacts_aspect_min = 1;
 	f64 contacts_aspect_max = 2.5;
 	usize contacts_peak_suppression_radius = 0;
+	usize contacts_bridge_frames = 0;
 	f64 contacts_peak_suppression_factor = 0;
 
 	// [Stylus]
@@ -108,6 +109,7 @@ public:
 
 		config.detection.peak_suppression_factor = this->contacts_peak_suppression_factor;
 		config.detection.peak_suppression_radius = this->contacts_peak_suppression_radius;
+		config.bridge_frames = this->contacts_bridge_frames;
 
 		const f64 diagonal = std::hypot(this->width, this->height);
 

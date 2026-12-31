@@ -166,6 +166,7 @@ private:
 		this->get(ini, "Contacts", "ActivationThreshold", m_config.contacts_activation_threshold);
 		this->get(ini, "Contacts", "DeactivationThreshold", m_config.contacts_deactivation_threshold);
 		this->get(ini, "Contacts", "KeepThreshold", m_config.contacts_keep_threshold);
+		this->get(ini, "Contacts", "BridgeFrames", m_config.contacts_bridge_frames);
 		this->get(ini, "Contacts", "SizeThresholdMin", m_config.contacts_size_thresh_min);
 		this->get(ini, "Contacts", "SizeThresholdMax", m_config.contacts_size_thresh_max);
 		this->get(ini, "Contacts", "PositionThresholdMin", m_config.contacts_position_thresh_min);
